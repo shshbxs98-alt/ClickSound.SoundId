@@ -1,0 +1,601 @@
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local Lighting = game:GetService("Lighting")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+
+---------------------------------------------------------
+-- 🖼️ ตั้งค่า Asset ID (รูปภาพและเสียง)
+---------------------------------------------------------
+local MAIN_IMAGE_ID = "rbxassetid://7349835782"       -- รูปพื้นหลัง UI หลัก
+local ICON_IMAGE_ID = "rbxassetid://7349835782"       -- รูปไอคอนปุ่มเปิด-ปิด
+local SOUND_ID      = "rbxassetid://127804183843596"  -- เสียงกดเปิด-ปิด
+
+local LocalPlayer = Players.LocalPlayer
+local Camera = workspace.CurrentCamera
+local playerGui = LocalPlayer:FindFirstChildOfClass("PlayerGui") or LocalPlayer:WaitForChild("PlayerGui")
+
+-- ลบ UI เก่ากันรันซ้ำ
+if playerGui:FindFirstChild("CustomRainbowMenu") then
+	playerGui.CustomRainbowMenu:Destroy()
+end
+
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "CustomRainbowMenu"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.Parent = playerGui
+
+-- 🔊 ระบบเสียงกด
+local ClickSound = Instance.new("Sound")
+ClickSound.SoundId = SOUND_ID
+ClickSound.Volume = 1
+ClickSound.Parent = ScreenGui
+
+local function PlayClickSound()
+	pcall(function() ClickSound:Play() end)
+end
+
+local ActiveRainbowButtons = {}
+local RainbowBorders = {}
+
+---------------------------------------------------------
+-- 1. FPS Counter
+---------------------------------------------------------
+local FpsLabel = Instance.new("TextLabel")
+FpsLabel.Name = "FpsLabel"
+FpsLabel.Size = UDim2.new(0, 110, 0, 30)
+FpsLabel.Position = UDim2.new(1, -120, 0, 10)
+FpsLabel.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+FpsLabel.BackgroundTransparency = 0.3
+FpsLabel.TextColor3 = Color3.fromRGB(0, 255, 120)
+FpsLabel.Font = Enum.Font.SourceSansBold
+FpsLabel.TextSize = 16
+FpsLabel.Text = "FPS: ..."
+FpsLabel.ZIndex = 10
+FpsLabel.Parent = ScreenGui
+
+Instance.new("UICorner", FpsLabel).CornerRadius = UDim.new(0, 8)
+local FpsStroke = Instance.new("UIStroke")
+FpsStroke.Thickness = 2
+FpsStroke.Parent = FpsLabel
+table.insert(RainbowBorders, FpsStroke)
+
+local lastUpdate = tick()
+local frameCount = 0
+
+---------------------------------------------------------
+-- 2. ปุ่มไอคอนย่อแบบรูปภาพ (Mini Button)
+---------------------------------------------------------
+local MiniIconButton = Instance.new("ImageButton")
+MiniIconButton.Name = "MiniIconButton"
+MiniIconButton.Size = UDim2.new(0, 55, 0, 55)
+MiniIconButton.Position = UDim2.new(0.05, 0, 0.4, 0)
+MiniIconButton.Image = ICON_IMAGE_ID
+MiniIconButton.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+MiniIconButton.ScaleType = Enum.ScaleType.Fit
+MiniIconButton.Active = true
+MiniIconButton.Draggable = true
+MiniIconButton.ZIndex = 10
+MiniIconButton.Parent = ScreenGui
+
+Instance.new("UICorner", MiniIconButton).CornerRadius = UDim.new(0, 12)
+local BStroke = Instance.new("UIStroke")
+BStroke.Thickness = 2
+BStroke.Parent = MiniIconButton
+table.insert(RainbowBorders, BStroke)
+
+---------------------------------------------------------
+-- 3. หน้าจอหลักแบบรูปภาพ (Main Panel)
+---------------------------------------------------------
+local MainFrame = Instance.new("ImageLabel")
+local TargetSize = UDim2.new(0, 340, 0, 480)
+local TargetPos = UDim2.new(0.5, -170, 0.5, -240)
+
+MainFrame.Size = UDim2.new(0, 0, 0, 0)
+MainFrame.Position = TargetPos
+MainFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+MainFrame.Image = MAIN_IMAGE_ID
+MainFrame.ScaleType = Enum.ScaleType.Stretch
+MainFrame.Active = true
+MainFrame.Draggable = true
+MainFrame.Visible = false
+MainFrame.ClipsDescendants = true
+MainFrame.ZIndex = 1
+MainFrame.Parent = ScreenGui
+
+Instance.new("UICorner", MainFrame).CornerRadius = UDim.new(0, 12)
+local MStroke = Instance.new("UIStroke")
+MStroke.Thickness = 3
+MStroke.Parent = MainFrame
+table.insert(RainbowBorders, MStroke)
+
+-- ปุ่มปิด (X)
+local CloseButton = Instance.new("TextButton")
+CloseButton.Size = UDim2.new(0, 30, 0, 30)
+CloseButton.Position = UDim2.new(1, -35, 0, 5)
+CloseButton.Text = "X"
+CloseButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+CloseButton.BackgroundColor3 = Color3.fromRGB(220, 40, 40)
+CloseButton.Font = Enum.Font.SourceSansBold
+CloseButton.TextSize = 18
+CloseButton.ZIndex = 5
+CloseButton.Parent = MainFrame
+Instance.new("UICorner", CloseButton).CornerRadius = UDim.new(0, 6)
+
+-- ScrollingFrame
+local ScrollFrame = Instance.new("ScrollingFrame")
+ScrollFrame.Size = UDim2.new(0.9, 0, 0.85, 0)
+ScrollFrame.Position = UDim2.new(0.05, 0, 0.1, 0)
+ScrollFrame.BackgroundTransparency = 1
+ScrollFrame.CanvasSize = UDim2.new(0, 0, 0, 650)
+ScrollFrame.ScrollBarThickness = 6
+ScrollFrame.ZIndex = 2
+ScrollFrame.Parent = MainFrame
+
+local UIListLayout = Instance.new("UIListLayout")
+UIListLayout.Padding = UDim.new(0, 8)
+UIListLayout.Parent = ScrollFrame
+
+---------------------------------------------------------
+-- Configuration & Default Values
+---------------------------------------------------------
+local Config = {
+	Brightness = false,
+	Speed = false,
+	SpeedValue = 16,
+	Aimbot = false,
+	AimTarget = "Head",
+	ESP = false,
+	ESPColor = Color3.fromRGB(255, 0, 0),
+	TracerMode = "Off"
+}
+
+local OrigBrightness = Lighting.Brightness
+local OrigClockTime = Lighting.ClockTime
+local OrigAmbient = Lighting.Ambient
+local OrigOutdoorAmbient = Lighting.OutdoorAmbient
+local OrigGlobalShadows = Lighting.GlobalShadows
+
+-- ฟังก์ชันสร้างปุ่ม Toggle
+local function CreateToggle(text, callback)
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.new(1, -10, 0, 40)
+	btn.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
+	btn.BackgroundTransparency = 0.2
+	btn.Text = text .. ": OFF"
+	btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	btn.Font = Enum.Font.SourceSansBold
+	btn.TextSize = 16
+	btn.ZIndex = 3
+	btn.Parent = ScrollFrame
+
+	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+
+	local state = false
+	btn.MouseButton1Click:Connect(function()
+		PlayClickSound()
+		state = not state
+		btn.Text = text .. (state and ": ON" or ": OFF")
+		
+		if state then
+			btn.TextColor3 = Color3.fromRGB(0, 0, 0)
+			btn.BackgroundTransparency = 0
+			ActiveRainbowButtons[btn] = true
+		else
+			btn.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
+			btn.BackgroundTransparency = 0.2
+			btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+			ActiveRainbowButtons[btn] = nil
+		end
+		
+		callback(state)
+	end)
+end
+
+---------------------------------------------------------
+-- ⚡ รายการฟังก์ชันทั้งหมด
+---------------------------------------------------------
+
+-- 1. เพิ่มความสว่าง (Fullbright)
+CreateToggle("1. สว่าง (Fullbright)", function(v)
+	Config.Brightness = v
+	if not v then
+		Lighting.Brightness = OrigBrightness
+		Lighting.ClockTime = OrigClockTime
+		Lighting.Ambient = OrigAmbient
+		Lighting.OutdoorAmbient = OrigOutdoorAmbient
+		Lighting.GlobalShadows = OrigGlobalShadows
+	end
+end)
+
+-- 2. วิ่งไว (Speed)
+CreateToggle("2. เปิดใช้งานวิ่งไว", function(v)
+	Config.Speed = v
+	if not v and LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("Humanoid") then
+		LocalPlayer.Character.Humanoid.WalkSpeed = 16
+	end
+end)
+
+-- ช่องปรับระดับความเร็ว
+local SpeedFrame = Instance.new("Frame")
+SpeedFrame.Size = UDim2.new(1, -10, 0, 35)
+SpeedFrame.BackgroundTransparency = 1
+SpeedFrame.ZIndex = 3
+SpeedFrame.Parent = ScrollFrame
+
+local SpeedLabel = Instance.new("TextLabel")
+SpeedLabel.Size = UDim2.new(0.5, 0, 1, 0)
+SpeedLabel.Text = "ระดับความเร็ว:"
+SpeedLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+SpeedLabel.BackgroundTransparency = 1
+SpeedLabel.Font = Enum.Font.SourceSansBold
+SpeedLabel.TextSize = 14
+SpeedLabel.ZIndex = 3
+SpeedLabel.Parent = SpeedFrame
+
+local SpeedInput = Instance.new("TextBox")
+SpeedInput.Size = UDim2.new(0.45, 0, 1, 0)
+SpeedInput.Position = UDim2.new(0.52, 0, 0, 0)
+SpeedInput.Text = "16"
+SpeedInput.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
+SpeedInput.TextColor3 = Color3.fromRGB(255, 255, 255)
+SpeedInput.Font = Enum.Font.SourceSansBold
+SpeedInput.TextSize = 14
+SpeedInput.ZIndex = 3
+SpeedInput.Parent = SpeedFrame
+Instance.new("UICorner", SpeedInput).CornerRadius = UDim.new(0, 6)
+
+SpeedInput.FocusLost:Connect(function()
+	local n = tonumber(SpeedInput.Text)
+	if n then
+		Config.SpeedValue = math.clamp(n, 1, 10000)
+	end
+	SpeedInput.Text = tostring(Config.SpeedValue)
+end)
+
+-- 3. ล็อคเป้า (Aimbot)
+CreateToggle("3. ล็อคเป้า (Aimbot)", function(v)
+	Config.Aimbot = v
+end)
+
+-- ปุ่มสลับตำแหน่งที่ล็อก (Head / Torso)
+local TargetFrame = Instance.new("Frame")
+TargetFrame.Size = UDim2.new(1, -10, 0, 35)
+TargetFrame.BackgroundTransparency = 1
+TargetFrame.ZIndex = 3
+TargetFrame.Parent = ScrollFrame
+
+local TargetLabel = Instance.new("TextLabel")
+TargetLabel.Size = UDim2.new(0.4, 0, 1, 0)
+TargetLabel.Text = "ตำแหน่งล็อก:"
+TargetLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+TargetLabel.BackgroundTransparency = 1
+TargetLabel.Font = Enum.Font.SourceSansBold
+TargetLabel.TextSize = 14
+TargetLabel.ZIndex = 3
+TargetLabel.Parent = TargetFrame
+
+local TargetBtn = Instance.new("TextButton")
+TargetBtn.Size = UDim2.new(0.55, 0, 1, 0)
+TargetBtn.Position = UDim2.new(0.42, 0, 0, 0)
+TargetBtn.Text = "ส่วนหัว (Head)"
+TargetBtn.BackgroundColor3 = Color3.fromRGB(50, 50, 50)
+TargetBtn.TextColor3 = Color3.fromRGB(100, 200, 255)
+TargetBtn.Font = Enum.Font.SourceSansBold
+TargetBtn.TextSize = 14
+TargetBtn.ZIndex = 3
+TargetBtn.Parent = TargetFrame
+Instance.new("UICorner", TargetBtn).CornerRadius = UDim.new(0, 6)
+
+TargetBtn.MouseButton1Click:Connect(function()
+	PlayClickSound()
+	if Config.AimTarget == "Head" then
+		Config.AimTarget = "Torso"
+		TargetBtn.Text = "ลำตัว (Torso)"
+		TargetBtn.TextColor3 = Color3.fromRGB(255, 200, 100)
+	else
+		Config.AimTarget = "Head"
+		TargetBtn.Text = "ส่วนหัว (Head)"
+		TargetBtn.TextColor3 = Color3.fromRGB(100, 200, 255)
+	end
+end)
+
+-- 4. มองทะลุ (ESP Highlight)
+CreateToggle("4. มองทะลุ (ESP)", function(v)
+	Config.ESP = v
+end)
+
+-- เลือกสี ESP
+local ColorFrame = Instance.new("Frame")
+ColorFrame.Size = UDim2.new(1, -10, 0, 35)
+ColorFrame.BackgroundTransparency = 1
+ColorFrame.ZIndex = 3
+ColorFrame.Parent = ScrollFrame
+
+local ColorLabel = Instance.new("TextLabel")
+ColorLabel.Size = UDim2.new(0.35, 0, 1, 0)
+ColorLabel.Text = "เลือกสี ESP:"
+ColorLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+ColorLabel.BackgroundTransparency = 1
+ColorLabel.Font = Enum.Font.SourceSansBold
+ColorLabel.TextSize = 14
+ColorLabel.ZIndex = 3
+ColorLabel.Parent = ColorFrame
+
+local colorsList = {
+	Color3.fromRGB(255, 0, 0),
+	Color3.fromRGB(0, 255, 0),
+	Color3.fromRGB(0, 150, 255),
+	Color3.fromRGB(255, 255, 0)
+}
+
+for i, colorVal in ipairs(colorsList) do
+	local cb = Instance.new("TextButton")
+	cb.Size = UDim2.new(0.13, 0, 0.8, 0)
+	cb.Position = UDim2.new(0.37 + (i - 1) * 0.15, 0, 0.1, 0)
+	cb.BackgroundColor3 = colorVal
+	cb.Text = ""
+	cb.ZIndex = 4
+	cb.Parent = ColorFrame
+	Instance.new("UICorner", cb).CornerRadius = UDim.new(0, 4)
+
+	cb.MouseButton1Click:Connect(function()
+		PlayClickSound()
+		Config.ESPColor = colorVal
+	end)
+end
+
+-- 5. มองทะลุแบบเส้น (Tracer Lines)
+local TracerFrame = Instance.new("Frame")
+TracerFrame.Size = UDim2.new(1, -10, 0, 35)
+TracerFrame.BackgroundTransparency = 1
+TracerFrame.ZIndex = 3
+TracerFrame.Parent = ScrollFrame
+
+local TracerLabel = Instance.new("TextLabel")
+TracerLabel.Size = UDim2.new(0, 110, 1, 0)
+TracerLabel.Text = "เส้น Tracer:"
+TracerLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+TracerLabel.BackgroundTransparency = 1
+TracerLabel.Font = Enum.Font.SourceSansBold
+TracerLabel.TextSize = 14
+TracerLabel.ZIndex = 3
+TracerLabel.Parent = TracerFrame
+
+local TracerBtn = Instance.new("TextButton")
+TracerBtn.Size = UDim2.new(1, -120, 1, 0)
+TracerBtn.Position = UDim2.new(0, 115, 0, 0)
+TracerBtn.Text = "ปิด (Off)"
+TracerBtn.BackgroundColor3 = Color3.fromRGB(50, 50, 50)
+TracerBtn.TextColor3 = Color3.fromRGB(200, 200, 200)
+TracerBtn.Font = Enum.Font.SourceSansBold
+TracerBtn.TextSize = 13
+TracerBtn.ZIndex = 3
+TracerBtn.Parent = TracerFrame
+Instance.new("UICorner", TracerBtn).CornerRadius = UDim.new(0, 6)
+
+local tracerModes = {"Off", "Top", "Bottom", "Center"}
+local currentTracerIdx = 1
+
+TracerBtn.MouseButton1Click:Connect(function()
+	PlayClickSound()
+	currentTracerIdx = (currentTracerIdx % #tracerModes) + 1
+	Config.TracerMode = tracerModes[currentTracerIdx]
+	
+	if Config.TracerMode == "Off" then
+		TracerBtn.Text = "ปิด (Off)"
+	elseif Config.TracerMode == "Top" then
+		TracerBtn.Text = "ด้านบนหน้าจอ (Top)"
+	elseif Config.TracerMode == "Bottom" then
+		TracerBtn.Text = "ด้านล่างหน้าจอ (Bottom)"
+	elseif Config.TracerMode == "Center" then
+		TracerBtn.Text = "ตรงกลางหน้าจอ (Center)"
+	end
+end)
+
+-- 6. ระบบ Teleport วาร์ปไปหาผู้เล่น
+local TpFrame = Instance.new("Frame")
+TpFrame.Size = UDim2.new(1, -10, 0, 40)
+TpFrame.BackgroundTransparency = 1
+TpFrame.ZIndex = 3
+TpFrame.Parent = ScrollFrame
+
+local PlayerInput = Instance.new("TextBox")
+PlayerInput.Size = UDim2.new(0.6, 0, 1, 0)
+PlayerInput.PlaceholderText = "พิมพ์ชื่อผู้เล่น..."
+PlayerInput.Text = ""
+PlayerInput.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
+PlayerInput.TextColor3 = Color3.fromRGB(255, 255, 255)
+PlayerInput.Font = Enum.Font.SourceSansBold
+PlayerInput.TextSize = 14
+PlayerInput.ZIndex = 3
+PlayerInput.Parent = TpFrame
+Instance.new("UICorner", PlayerInput).CornerRadius = UDim.new(0, 6)
+
+local TpButton = Instance.new("TextButton")
+TpButton.Size = UDim2.new(0.35, 0, 1, 0)
+TpButton.Position = UDim2.new(0.65, 0, 0, 0)
+TpButton.Text = "วาร์ปไปหา"
+TpButton.BackgroundColor3 = Color3.fromRGB(0, 150, 255)
+TpButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+TpButton.Font = Enum.Font.SourceSansBold
+TpButton.TextSize = 14
+TpButton.ZIndex = 3
+TpButton.Parent = TpFrame
+Instance.new("UICorner", TpButton).CornerRadius = UDim.new(0, 6)
+
+TpButton.MouseButton1Click:Connect(function()
+	PlayClickSound()
+	local targetName = string.lower(PlayerInput.Text)
+	if targetName == "" then return end
+	
+	for _, p in pairs(Players:GetPlayers()) do
+		if p ~= LocalPlayer and (string.find(string.lower(p.Name), targetName) or string.find(string.lower(p.DisplayName), targetName)) then
+			if p.Character and p.Character:FindFirstChild("HumanoidRootPart") and LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart") then
+				LocalPlayer.Character.HumanoidRootPart.CFrame = p.Character.HumanoidRootPart.CFrame * CFrame.new(0, 0, -3)
+				break
+			end
+		end
+	end
+end)
+
+---------------------------------------------------------
+-- Animation Open/Close UI
+---------------------------------------------------------
+local isAnimating = false
+
+local function ToggleUI(open)
+	if isAnimating then return end
+	isAnimating = true
+	PlayClickSound()
+
+	local tweenInfo = TweenInfo.new(0.35, Enum.EasingStyle.Back, open and Enum.EasingDirection.Out or Enum.EasingDirection.In)
+
+	if open then
+		MiniIconButton.Visible = false
+		MainFrame.Size = UDim2.new(0, 0, 0, 0)
+		MainFrame.Visible = true
+
+		local tween = TweenService:Create(MainFrame, tweenInfo, {Size = TargetSize})
+		tween:Play()
+		tween.Completed:Connect(function() isAnimating = false end)
+	else
+		local tween = TweenService:Create(MainFrame, tweenInfo, {Size = UDim2.new(0, 0, 0, 0)})
+		tween:Play()
+		tween.Completed:Connect(function()
+			MainFrame.Visible = false
+			MiniIconButton.Visible = true
+			isAnimating = false
+		end)
+	end
+end
+
+MiniIconButton.MouseButton1Click:Connect(function() ToggleUI(true) end)
+CloseButton.MouseButton1Click:Connect(function() ToggleUI(false) end)
+
+---------------------------------------------------------
+-- Render Loop (ทำงานต่อเนื่อง)
+---------------------------------------------------------
+local LinesFolder = Instance.new("Folder")
+LinesFolder.Name = "TracerLines"
+LinesFolder.Parent = ScreenGui
+
+RunService.RenderStepped:Connect(function()
+	-- FPS Counter
+	frameCount = frameCount + 1
+	local now = tick()
+	if now - lastUpdate >= 1 then
+		FpsLabel.Text = "FPS: " .. tostring(frameCount)
+		frameCount = 0
+		lastUpdate = now
+	end
+
+	-- Rainbow Colors
+	local hue = (tick() % 3) / 3
+	local rainbowColor = Color3.fromHSV(hue, 0.8, 1)
+
+	for btn, _ in pairs(ActiveRainbowButtons) do
+		if btn and btn.Parent then btn.BackgroundColor3 = rainbowColor end
+	end
+	for _, borderObj in ipairs(RainbowBorders) do
+		if borderObj and borderObj.Parent then borderObj.Color = rainbowColor end
+	end
+
+	-- 1. Fullbright Loop
+	if Config.Brightness then
+		Lighting.Brightness = 3
+		Lighting.ClockTime = 14
+		Lighting.Ambient = Color3.fromRGB(255, 255, 255)
+		Lighting.OutdoorAmbient = Color3.fromRGB(255, 255, 255)
+		Lighting.GlobalShadows = false
+	end
+
+	-- 2. Speed Loop
+	if Config.Speed and LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("Humanoid") then
+		LocalPlayer.Character.Humanoid.WalkSpeed = Config.SpeedValue
+	end
+
+	-- 3. Aimbot Loop
+	if Config.Aimbot then
+		local target = nil
+		local shortestDist = math.huge
+		for _, plr in pairs(Players:GetPlayers()) do
+			if plr ~= LocalPlayer and plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") then
+				local hum = plr.Character:FindFirstChild("Humanoid")
+				if hum and hum.Health > 0 then
+					local pos, onScreen = Camera:WorldToViewportPoint(plr.Character.HumanoidRootPart.Position)
+					if onScreen then
+						local mousePos = UserInputService:GetMouseLocation()
+						local dist = (Vector2.new(pos.X, pos.Y) - mousePos).Magnitude
+						if dist < shortestDist then
+							shortestDist = dist
+							target = plr
+						end
+					end
+				end
+			end
+		end
+
+		if target and target.Character then
+			local aimPartName = (Config.AimTarget == "Head") and "Head" or "HumanoidRootPart"
+			local aimPart = target.Character:FindFirstChild(aimPartName)
+			if aimPart then
+				Camera.CFrame = CFrame.new(Camera.CFrame.Position, aimPart.Position)
+			end
+		end
+	end
+
+	-- 4. ESP Highlight Loop
+	for _, plr in pairs(Players:GetPlayers()) do
+		if plr ~= LocalPlayer and plr.Character then
+			local highlight = plr.Character:FindFirstChild("ESPHighlight")
+			if Config.ESP then
+				if not highlight then
+					highlight = Instance.new("Highlight")
+					highlight.Name = "ESPHighlight"
+					highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+					highlight.Parent = plr.Character
+				end
+				highlight.FillColor = Config.ESPColor
+				highlight.Enabled = true
+			else
+				if highlight then
+					highlight.Enabled = false
+				end
+			end
+		end
+	end
+
+	-- 5. Tracer Lines Loop
+	LinesFolder:ClearAllChildren()
+	if Config.TracerMode ~= "Off" then
+		local startPos = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y)
+		if Config.TracerMode == "Top" then
+			startPos = Vector2.new(Camera.ViewportSize.X / 2, 0)
+		elseif Config.TracerMode == "Center" then
+			startPos = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+		end
+
+		for _, p in pairs(Players:GetPlayers()) do
+			if p ~= LocalPlayer and p.Character and p.Character:FindFirstChild("HumanoidRootPart") then
+				local targetPos, onScreen = Camera:WorldToViewportPoint(p.Character.HumanoidRootPart.Position)
+				if onScreen then
+					local line = Instance.new("Frame")
+					line.BorderSizePixel = 0
+					line.BackgroundColor3 = Color3.fromRGB(0, 255, 150)
+					line.ZIndex = 5
+					
+					local endPos = Vector2.new(targetPos.X, targetPos.Y)
+					local distance = (endPos - startPos).Magnitude
+					local angle = math.atan2(endPos.Y - startPos.Y, endPos.X - startPos.X)
+					
+					line.Size = UDim2.new(0, distance, 0, 2)
+					line.Position = UDim2.new(0, startPos.X, 0, startPos.Y)
+					line.Rotation = math.deg(angle)
+					line.AnchorPoint = Vector2.new(0, 0.5)
+					line.Parent = LinesFolder
+				end
+			end
+		end
+	end
+end)
